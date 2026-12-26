@@ -20,6 +20,12 @@ public class OpenListActivity extends Activity {
     private LinearLayout root, controls, rows;
     private TextView title, status, pathLabel, pendingInfo;
     private EditText address,username,password,otp;
+    private CheckBox rememberPassword;
+    private Button connectButton,forgetButton;
+    private OpenListCredentialStore credentials;
+    private OpenListCredentialStore.Login savedLogin;
+    private boolean autoRecoveryAttempted;
+    private static long authEpoch;
     private Button upload, refresh, up, share, next, previous, mkdir, cancel, logout, discardPending;
     private ProgressBar progress;
     private OpenListClient client;
@@ -52,6 +58,7 @@ public class OpenListActivity extends Activity {
     private EditText field(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(type);return e;}
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        credentials=new OpenListCredentialStore(this);
         if(state!=null&&state.containsKey("pending")) {
             ArrayList<Uri> restored=state.getParcelableArrayList("pending");
             if(restored!=null)pending.addAll(restored);
@@ -80,7 +87,7 @@ public class OpenListActivity extends Activity {
             }catch(Exception ignored){if(remembered==session)remembered=null;}
         }
         // The server must be selected and authenticated before a directory can be chosen.
-        path="/";page=1;showLogin();
+        path="/";page=1;showLogin();autoConnect();
     }
     @Override protected void onSaveInstanceState(Bundle out){
         out.putParcelableArrayList("pending",new ArrayList<>(pending));
@@ -138,42 +145,98 @@ public class OpenListActivity extends Activity {
         screen(true);
         upload=null; rows=null; progress=null; directoryReady=false;
         addPendingPanel();
-        root.addView(label("连接你的 OpenList 服务，直接上传文件及创建可撤销、可设置期限的分享链接。无需配置 WebDAV。",15));
+        root.addView(label("连接你的 OpenList 服务，上传文件、创建分享链接。",15));
         address=field("https://你的 OpenList 地址（可含子路径）",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         username=field("OpenList 用户名",InputType.TYPE_CLASS_TEXT);
         password=field("密码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         otp=field("两步验证码（未开启可留空）",InputType.TYPE_CLASS_NUMBER);
         password.setSaveEnabled(false);otp.setSaveEnabled(false);
-        android.content.SharedPreferences prefs=getSharedPreferences("openlist_connection",MODE_PRIVATE);
-        address.setText(prefs.getString("address",""));username.setText(prefs.getString("username",""));
+        SharedPreferences prefs=getSharedPreferences("openlist_connection",MODE_PRIVATE);
+        savedLogin=credentials.read();
+        address.setText(savedLogin==null?prefs.getString("address",""):savedLogin.address);
+        username.setText(savedLogin==null?prefs.getString("username",""):savedLogin.username);
+        if(savedLogin!=null)password.setHint("已记住密码（可留空）");
         root.addView(address);root.addView(username);root.addView(password);root.addView(otp);
-        root.addView(button("连接 OpenList",this::connect));root.addView(status);
-        root.addView(label("建议 HTTPS。密码不保存；登录令牌仅保留在本次应用进程内，断开连接或进程结束后须重新登录。",13));
+        rememberPassword=new CheckBox(this);rememberPassword.setText("记住密码，下次自动登录");
+        rememberPassword.setChecked(savedLogin!=null||prefs.getBoolean("remember_login",true));root.addView(rememberPassword);
+        connectButton=button("连接 OpenList",this::connect);root.addView(connectButton);
+        forgetButton=button("清除记住的密码",()->{
+            if(busy)return;
+            ++authEpoch;credentials.forget();savedLogin=null;rememberPassword.setChecked(false);
+            prefs.edit().putBoolean("remember_login",false).apply();
+            password.setText("");password.setHint("密码");forgetButton.setVisibility(View.GONE);
+            status.setText("已清除本机保存的登录凭据。");
+        });root.addView(forgetButton);forgetButton.setVisibility(savedLogin==null?View.GONE:View.VISIBLE);
+        root.addView(status);
+        root.addView(label("仅 HTTPS 支持记住密码。登录凭据在本机加密保存，不参与备份；两步验证码不会保存。",13));
+        updateControls();
+    }
+    private void autoConnect(){
+        if(busy||autoRecoveryAttempted)return;
+        savedLogin=credentials.read();
+        if(savedLogin==null)return;
+        try{
+            OpenListCredentialStore.Login login=savedLogin;
+            OpenListClient candidate=new OpenListClient(login.address);
+            if(!candidate.secure())return;
+            autoRecoveryAttempted=true;
+            authenticate(candidate,login.username,login.hash,"",true,true);
+        }catch(Exception e){status.setText("自动登录失败，请手动连接。");}
     }
     private void connect(){
         if(busy)return;
         try{
             final OpenListClient candidate=new OpenListClient(address.getText().toString());
             final String user=username.getText().toString().trim(),pwd=password.getText().toString(),code=otp.getText().toString().trim();
-            if(user.isEmpty()||pwd.isEmpty()){status.setText("请输入用户名和密码");return;}
-            Runnable login=()->{
-                client=candidate;
-                task("正在连接…",()->{
-                    final String authenticated=candidate.login(user,pwd,code);
-                    final Remembered newSession=new Remembered(candidate.sessionCopy(),authenticated);
-                    uiResult(()->{
-                        Remembered previous=remembered;
-                        remembered=newSession;activeSession=newSession;
-                        if(previous!=null)previous.snapshot.logout();
-                        account=authenticated;
-                        getSharedPreferences("openlist_connection",MODE_PRIVATE).edit().putString("address",candidate.address()).putString("username",user).apply();
-                        password.setText("");otp.setText("");path="/";page=1;selected.clear();lastUploaded.clear();showBrowser();load(false);
-                    });
-                });
-            };
+            String hash;
+            savedLogin=credentials.read();
+            if(user.isEmpty()){status.setText("请输入用户名和密码");return;}
+            if(!pwd.isEmpty())hash=OpenListClient.passwordHash(pwd);
+            else if(savedLogin!=null&&savedLogin.matches(candidate.address(),user))hash=savedLogin.hash;
+            else{status.setText("请输入用户名和密码");return;}
+            final boolean save=rememberPassword.isChecked()&&candidate.secure();
+            Runnable login=()->{autoRecoveryAttempted=false;authenticate(candidate,user,hash,code,save,false);};
             if(candidate.secure())login.run();
-            else new AlertDialog.Builder(this).setTitle("HTTP 非加密连接").setMessage("HTTP 可能暴露你的登录凭据及文件。仅在你信任的局域网内继续，公网请使用 HTTPS。").setNegativeButton("取消",null).setPositiveButton("继续连接",(d,w)->login.run()).show();
+            else new AlertDialog.Builder(this).setTitle("HTTP 非加密连接").setMessage("HTTP 可能暴露你的登录凭据及文件。仅在你信任的局域网内继续，公网请使用 HTTPS。此连接不会记住密码。").setNegativeButton("取消",null).setPositiveButton("继续连接",(d,w)->login.run()).show();
         }catch(Exception e){status.setText(e.getMessage());}
+    }
+    private void authenticate(OpenListClient candidate,String user,String hash,String code,boolean save,boolean automatic){
+        long epoch=++authEpoch;
+        client=candidate;
+        task(automatic?"正在自动登录…":"正在连接…",()->{
+            try{
+                final String authenticated=candidate.loginHash(user,hash,code);
+                final Remembered newSession=new Remembered(candidate.sessionCopy(),authenticated);
+                uiResult(()->{
+                    if(epoch!=authEpoch){candidate.logout();newSession.snapshot.logout();status.setText("登录已取消，请重新连接。");return;}
+                    Remembered previous=remembered;
+                    remembered=newSession;activeSession=newSession;
+                    if(previous!=null)previous.snapshot.logout();
+                    account=authenticated;
+                    boolean stored=true;
+                    if(save){
+                        try{credentials.save(new OpenListCredentialStore.Login(candidate.address(),user,hash));}
+                        catch(Exception e){credentials.forget();stored=false;}
+                    }else credentials.forget();
+                    getSharedPreferences("openlist_connection",MODE_PRIVATE).edit()
+                        .putString("address",candidate.address()).putString("username",user).putBoolean("remember_login",save).apply();
+                    password.setText("");otp.setText("");savedLogin=null;path="/";page=1;selected.clear();lastUploaded.clear();
+                    showBrowser();load(false);
+                    if(!stored)Toast.makeText(this,"登录成功，但本机无法加密保存密码。",Toast.LENGTH_LONG).show();
+                });
+            }catch(Exception e){
+                candidate.logout();
+                // Never print server login errors, which may echo sensitive input.
+                uiResult(()->{
+                    if(epoch!=authEpoch)return;
+                    status.setText(automatic?"自动登录失败，请检查网络，或输入两步验证码后重试。":"登录失败，请检查账号、密码、验证码或网络。");
+                });
+            }
+        });
+    }
+    private void reconnectExpired(){
+        clearSession();showLogin();status.setText("登录已过期，待上传文件仍保留。");
+        autoConnect();
     }
     private void showBrowser(){
         screen();
@@ -184,7 +247,7 @@ public class OpenListActivity extends Activity {
         refresh=button("刷新",()->load(true));mkdir=button("新建文件夹",this::newFolder);weighted(controls,up);weighted(controls,refresh);weighted(controls,mkdir);root.addView(controls);
         LinearLayout actions=horizontal();upload=button("上传文件",()->{if(pending.isEmpty())pick();else confirmUpload(new ArrayList<>(pending));});share=button("创建分享",this::shareSelected);weighted(actions,upload);weighted(actions,share);root.addView(actions);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setVisibility(View.GONE);root.addView(progress);
-        LinearLayout footer=horizontal();cancel=button("取消操作",()->{cancelled=true;if(client!=null)client.cancel();status.setText("正在取消…");});logout=button("断开连接",()->{if(!busy){clearSession();showLogin();}});weighted(footer,cancel);weighted(footer,logout);root.addView(footer);
+        LinearLayout footer=horizontal();cancel=button("取消操作",()->{cancelled=true;if(client!=null)client.cancel();status.setText("正在取消…");});logout=button("退出账号",()->{if(!busy){++authEpoch;credentials.forget();getSharedPreferences("openlist_connection",MODE_PRIVATE).edit().putBoolean("remember_login",false).apply();clearSession();showLogin();status.setText("已退出并清除本机保存的密码。");}});weighted(footer,cancel);weighted(footer,logout);root.addView(footer);
         root.addView(status);
         ScrollView scroll=new ScrollView(this);rows=vertical();scroll.addView(rows);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
         LinearLayout pages=horizontal();previous=button("上一页",()->{if(page>1){page--;load(false);}});next=button("下一页",()->{if(hasMore){page++;load(false);}});weighted(pages,previous);weighted(pages,next);root.addView(pages);
@@ -192,7 +255,11 @@ public class OpenListActivity extends Activity {
     }
     private void updateControls(){
         updatePendingPanel();
-        if(upload==null||rows==null)return;
+        if(upload==null||rows==null){
+            if(connectButton!=null){connectButton.setEnabled(!busy);forgetButton.setEnabled(!busy);
+                address.setEnabled(!busy);username.setEnabled(!busy);password.setEnabled(!busy);otp.setEnabled(!busy);rememberPassword.setEnabled(!busy);}
+            return;
+        }
         upload.setText(pending.isEmpty()?"上传文件":"上传到此目录 ("+pending.size()+")");
         upload.setEnabled(!busy&&directoryReady);refresh.setEnabled(!busy);up.setEnabled(!busy&&!path.equals("/"));
         mkdir.setEnabled(!busy&&directoryReady);share.setEnabled(!busy&&!selected.isEmpty());next.setEnabled(!busy&&hasMore);previous.setEnabled(!busy&&page>1);cancel.setEnabled(busy);logout.setEnabled(!busy);
@@ -209,7 +276,7 @@ public class OpenListActivity extends Activity {
             final JSONArray entries=fetched;
             ui(()->{
                 if(!here.equals(path)||p!=page)return;
-                pathLabel.setText(here+" · 第 "+p+" 页");rows.removeAllViews();hasMore=entries.length()>=PAGE_SIZE;directoryReady=true;
+                pathLabel.setText(here+" · 第 "+p+" 页");rows.removeAllViews();hasMore=entries.length()>=PAGE_SIZE;directoryReady=true;autoRecoveryAttempted=false;
                 if(entries.length()==0)rows.addView(label("当前目录为空。",16));
                 for(int i=0;i<entries.length();i++){
                     JSONObject item=entries.optJSONObject(i);if(item==null)continue;
@@ -401,7 +468,7 @@ public class OpenListActivity extends Activity {
                 if(relogin)message+="\n登录已失效，请重新登录后继续。";
                 AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("上传结果").setMessage(message);
                 if(relogin){
-                    dialog.setPositiveButton("重新登录",(d,w)->{clearSession();showLogin();});
+                    dialog.setPositiveButton("重新登录",(d,w)->reconnectExpired());
                     dialog.setOnCancelListener(d->{clearSession();showLogin();});
                 }else{
                     dialog.setNegativeButton("完成",(d,w)->load(false));
@@ -447,7 +514,7 @@ public class OpenListActivity extends Activity {
             // Each success callback is posted after this completion so follow-up directory refresh can start.
             try{work.run();}catch(Exception e){ui(()->{
                 if(activeSession!=null&&isAuthExpired(e)){
-                    clearSession();showLogin();status.setText("登录已过期，请重新登录；待上传文件仍保留。");
+                    busy=false;reconnectExpired();
                 }else status.setText(cancelled?"已取消":(e.getMessage()==null?"操作失败":e.getMessage()));
             });}
             finally{ui(()->{if(taskCounter==serial){busy=false;if(progress!=null)progress.setVisibility(View.GONE);updateControls();}});}

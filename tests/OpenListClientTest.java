@@ -57,6 +57,12 @@ public class OpenListClientTest {
       OpenListClient c=new OpenListClient(base+"/");
       check(c.address().equals(base),"deployment under subpath");
       check(c.login("test","test-password","123456").equals("test"),"login and current user");
+      c.logout();
+      java.lang.reflect.Method hashLogin=OpenListClient.class.getDeclaredMethod("loginHash",String.class,String.class,String.class);
+      hashLogin.setAccessible(true);
+      check("test".equals(hashLogin.invoke(c,"test",OpenListClient.passwordHash("test-password"),"123456")),"remembered hash logs in without double hashing");
+      try{hashLogin.invoke(c,"test","test-password","");throw new AssertionError("must reject plaintext as hash");}
+      catch(java.lang.reflect.InvocationTargetException e){check(e.getCause() instanceof IOException,"invalid hash rejected");}
       check(c.list("/",1,100,false).getJSONObject(0).getString("name").equals("中文 文件.txt"),"listing");
       String remote=OpenListClient.child("/","中文 文件.txt");
       c.mkdir("/folder");

@@ -84,8 +84,12 @@ public final class OpenListClient {
         StringBuilder b=new StringBuilder();for(byte x:h)b.append(String.format(Locale.ROOT,"%02x",x&255));return b.toString();
     }
     public String login(String username,String password,String otp)throws Exception{
+        return loginHash(username,passwordHash(password),otp);
+    }
+    String loginHash(String username,String hash,String otp)throws Exception{
+        if(!hash.matches("[0-9a-f]{64}"))throw new IOException("无效的登录凭据");
         token="";
-        JSONObject data=request("POST","/api/auth/login/hash",new JSONObject().put("username",username).put("password",passwordHash(password)).put("otp_code",otp)).getJSONObject("data");
+        JSONObject data=request("POST","/api/auth/login/hash",new JSONObject().put("username",username).put("password",hash).put("otp_code",otp)).getJSONObject("data");
         token=data.getString("token");try{
             JSONObject me=request("GET","/api/me",null).getJSONObject("data");
             if(me.optInt("role",-1)==1)throw new IOException("访客不能创建分享");
