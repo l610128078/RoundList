@@ -11,6 +11,7 @@
             android:id="@+id/nav_remotes"
             android:icon="@drawable/ic_twotone_cloud_24"
             android:title="@string/remotes" />
+        <item android:id="@+id/nav_openlist" android:checkable="false" android:icon="@drawable/ic_twotone_cloud_24" android:title="OpenList 直连" />
         <item
             android:id="@+id/nav_tasks"
             android:icon="@drawable/ic_round_swap_vert_24"

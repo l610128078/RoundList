@@ -9,25 +9,24 @@ android {
             storeFile file('.config/android/roundsync.keystore')
         }
     }
-    ndkVersion project.properties['de.felixnuesse.extract.ndkVersion']
+    if (!project.hasProperty('usePrebuiltRclone')) ndkVersion project.properties['de.felixnuesse.extract.ndkVersion']
+    buildToolsVersion "35.0.0"
     defaultConfig {
         generatedDensities = []
         vectorDrawables.generatedDensities = []
-        applicationId 'de.felixnuesse.extract'
+        applicationId 'org.roundlist.openlist'
         minSdkVersion 23
-        compileSdk 34
+        compileSdk 35
         targetSdkVersion 34
         versionCode 410 // last digit is reserved for ABI, only ever end on 0!
-        versionName '2.5.6'
+        versionName '2.5.6-openlist.1'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
         buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + applicationId + ".vcp\"";
         setProperty("archivesBaseName",  "roundsync_v"+versionName)
 
-        externalNativeBuild {
-            ndkBuild {
-                arguments "LOCAL_LDFLAGS += -Wl,--build-id=none"
-            }
+        if (!project.hasProperty('usePrebuiltRclone')) {
+            externalNativeBuild { ndkBuild { arguments "LOCAL_LDFLAGS += -Wl,--build-id=none" } }
         }
     }
 
@@ -40,8 +39,8 @@ android {
             minifyEnabled false
             shrinkResources false
             manifestPlaceholders = [
-                    appIcon: "@mipmap/ic_launcher_debug",
-                    appIconRound: "@mipmap/ic_launcher_debug_round"
+                    appIcon: "@drawable/roundlist_logo",
+                    appIconRound: "@drawable/roundlist_logo"
             ]
         }
         release {
@@ -49,8 +48,8 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             manifestPlaceholders = [
-                    appIcon: "@mipmap/ic_launcher",
-                    appIconRound: "@mipmap/ic_launcher_round"
+                    appIcon: "@drawable/roundlist_logo",
+                    appIconRound: "@drawable/roundlist_logo"
             ]
             signingConfig signingConfigs.release
         }
@@ -120,8 +119,8 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-DEBUG"
             buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + defaultConfig.applicationId + ".debug.vcp\"";
-            resValue("string", "app_name", "RS Debug")
-            resValue("string", "app_short_name", "RS Debug")
+            resValue("string", "app_name", "RoundList Debug")
+            resValue("string", "app_short_name", "RoundList Debug")
         }
     }
 
@@ -132,8 +131,8 @@ android {
 
     }
 
-    gradle.projectsEvaluated {
-        preBuild.dependsOn(':rclone:buildAll')
+    if (!project.hasProperty('usePrebuiltRclone')) {
+        gradle.projectsEvaluated { preBuild.dependsOn(':rclone:buildAll') }
     }
 
     namespace 'ca.pkay.rcloneexplorer'

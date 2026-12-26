@@ -42,6 +42,7 @@
             android:enabled="true"
             android:exported="true" />
 
+        <activity android:name=".openlist.OpenListActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name=".Activities.OnboardingActivity" />
         <activity
             android:name=".Activities.MainActivity"

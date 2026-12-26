@@ -1,3 +1,5 @@
+> RoundList is an unofficial OpenList integration fork based on Round Sync v2.5.6. See [OpenList connection and build instructions](OPENLIST-README.md). The upstream project and its license remain below.
+
 # Round Sync - Rclone for Android
 [![license: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/newhinton/Round-Sync/blob/master/LICENSE) [![Latest Downloads](https://img.shields.io/github/downloads/newhinton/round-sync/latest/total
 )](https://github.com/newhinton/Round-Sync/releases) [![GitHub release](https://img.shields.io/github/v/release/newhinton/Round-Sync?include_prereleases)](https://github.com/newhinton/Round-Sync/releases/latest)

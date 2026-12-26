@@ -1,1 +1,2 @@
-include ':app', ':safdav', ':rclone'
+include ':app', ':safdav'
+if (!gradle.startParameter.projectProperties.containsKey('usePrebuiltRclone')) include ':rclone'

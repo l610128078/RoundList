@@ -355,6 +355,11 @@ public class MainActivity extends AppCompatActivity
         searchButton.setVisibility(View.INVISIBLE);
 
         int id = item.getItemId();
+        if (id == R.id.nav_openlist) {
+            ((DrawerLayout) findViewById(R.id.drawer_layout)).closeDrawer(GravityCompat.START);
+            startActivity(new Intent(this, ca.pkay.rcloneexplorer.openlist.OpenListActivity.class));
+            return true;
+        }
         navigationView.setCheckedItem(id);
         if (drawerPinnedRemoteIds.containsKey(id)) {
             startPinnedRemote(drawerPinnedRemoteIds.get(id));

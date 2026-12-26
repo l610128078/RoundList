@@ -1,9 +1,10 @@
 apply plugin: 'com.android.library'
 
 android {
+    buildToolsVersion "35.0.0"
     defaultConfig {
         minSdkVersion 21
-        compileSdk 34
+        compileSdk 35
         targetSdkVersion 34
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
