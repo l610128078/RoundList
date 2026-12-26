@@ -18,14 +18,23 @@ import java.util.concurrent.*;
 /** Standalone direct OpenList screen integrated in the Round Sync navigation drawer. */
 public class OpenListActivity extends Activity {
     private LinearLayout root, controls, rows;
-    private TextView title, status, pathLabel;
+    private TextView title, status, pathLabel, pendingInfo;
     private EditText address,username,password,otp;
-    private Button upload, refresh, up, share, next, previous, mkdir, cancel, logout;
+    private Button upload, refresh, up, share, next, previous, mkdir, cancel, logout, discardPending;
     private ProgressBar progress;
     private OpenListClient client;
     private String path="/", account="";
     private int page=1;
-    private boolean hasMore=false,busy=false;
+    private boolean hasMore=false,busy=false,directoryReady=false;
+    // Shared only in this app process, never written to preferences, bundle, logs or files.
+    private static final class Remembered {
+        final OpenListClient snapshot; final String account;
+        Remembered(OpenListClient snapshot,String account){this.snapshot=snapshot;this.account=account;}
+    }
+    private static volatile Remembered remembered;
+    private Remembered activeSession;
+    private final ArrayList<Uri> pending=new ArrayList<>();
+    private int pendingRejected=0;
     private long taskCounter=0;
     private volatile boolean cancelled;
     private final ExecutorService workers=Executors.newSingleThreadExecutor();
@@ -40,25 +49,100 @@ public class OpenListActivity extends Activity {
     private Button button(String text,Runnable run){Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->run.run());return b;}
     private void weighted(LinearLayout row,View v){row.addView(v,new LinearLayout.LayoutParams(0,-2,1f));}
     private EditText field(String hint,int type){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(type);return e;}
-    @Override public void onCreate(Bundle state){super.onCreate(state);showLogin();}
-    private void screen(){
-        root=vertical();root.setPadding(dp(16),dp(12),dp(16),dp(12));setContentView(root);
-        title=label("OpenList 直连",24);root.addView(title);
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        if(state!=null&&state.containsKey("pending")) {
+            ArrayList<Uri> restored=state.getParcelableArrayList("pending");
+            if(restored!=null)pending.addAll(restored);
+            pendingRejected=state.getInt("pendingRejected",0);
+            Remembered old=remembered;
+            if(old!=null&&old.snapshot.address().equals(state.getString("sessionAddress"))
+                    &&old.account.equals(state.getString("sessionAccount"))){
+                path=state.getString("path","/");page=Math.max(1,state.getInt("page",1));
+            }
+        }else if(OpenListShareInput.isShare(getIntent())){
+            OpenListShareInput.Result input=OpenListShareInput.parse(this,getIntent());
+            pending.addAll(input.files);pendingRejected=input.rejected;
+            if(pending.isEmpty()){
+                screen();root.addView(label(input.error,16));root.addView(button("返回",this::finish));
+                return;
+            }
+        }
+        Remembered session=remembered;
+        if(session!=null){
+            try{
+                client=session.snapshot.sessionCopy();activeSession=session;account=session.account;
+                showBrowser();load(false);return;
+            }catch(Exception ignored){if(remembered==session)remembered=null;}
+        }
+        // The server must be selected and authenticated before a directory can be chosen.
+        path="/";page=1;showLogin();
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        out.putParcelableArrayList("pending",new ArrayList<>(pending));
+        out.putInt("pendingRejected",pendingRejected);out.putString("path",path);out.putInt("page",page);
+        if(activeSession!=null){out.putString("sessionAddress",activeSession.snapshot.address());out.putString("sessionAccount",activeSession.account);}
+        super.onSaveInstanceState(out);
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(!busy&&activeSession!=null&&activeSession!=remembered&&!isFinishing()){
+            clearSession();showLogin();status.setText("连接已断开，请重新登录。");
+        }
+    }
+    @Override public void onBackPressed(){
+        if(!busy&&pending.isEmpty()){super.onBackPressed();return;}
+        new AlertDialog.Builder(this).setTitle(busy?"退出当前操作？":"放弃待上传文件？")
+            .setMessage(busy?"退出会尝试取消正在进行的传输，已经上传成功的文件不会删除。":"尚未上传的文件不会发送到服务器，也不会从手机删除。")
+            .setNegativeButton("继续",null).setPositiveButton("退出",(d,w)->finish()).show();
+    }
+    private void clearSession(){
+        Remembered session=activeSession;
+        if(session!=null&&remembered==session){remembered=null;session.snapshot.logout();}
+        if(client!=null){client.cancel();client.logout();}
+        client=null;activeSession=null;account="";path="/";page=1;directoryReady=false;selected.clear();
+    }
+    private String pendingMessage(){
+        return "已接收 "+pending.size()+" 个待上传文件"+(pendingRejected>0?"（"+pendingRejected+" 个没有读取权限或不支持，已忽略）":"")
+            +"。请浏览并选择目标目录，再确认上传。";
+    }
+    private void addPendingPanel(){
+        pendingInfo=label("",14);root.addView(pendingInfo);
+        discardPending=button("取消待上传文件",()->{pending.clear();pendingRejected=0;updatePendingPanel();updateControls();});
+        root.addView(discardPending);updatePendingPanel();
+    }
+    private void updatePendingPanel(){
+        if(pendingInfo==null||discardPending==null)return;
+        boolean visible=!pending.isEmpty();
+        if(title!=null)title.setText(visible?"上传到 OpenList":"OpenList 直连");
+        pendingInfo.setVisibility(visible?View.VISIBLE:View.GONE);
+        discardPending.setVisibility(visible?View.VISIBLE:View.GONE);
+        discardPending.setEnabled(!busy);
+        if(visible)pendingInfo.setText(pendingMessage());
+    }
+    private void screen(){screen(false);}
+    private void screen(boolean scrollable){
+        root=vertical();root.setPadding(dp(16),dp(12),dp(16),dp(12));
+        if(scrollable){ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(root);setContentView(scroll);}
+        else setContentView(root);
+        title=label(pending.isEmpty()?"OpenList 直连":"上传到 OpenList",24);root.addView(title);
         status=label("",14);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     }
     private void showLogin(){
-        screen();
-        upload=null; rows=null; progress=null;
+        screen(true);
+        upload=null; rows=null; progress=null; directoryReady=false;
+        addPendingPanel();
         root.addView(label("连接你的 OpenList 服务，直接上传文件及创建可撤销、可设置期限的分享链接。无需配置 WebDAV。",15));
         address=field("https://你的 OpenList 地址（可含子路径）",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         username=field("OpenList 用户名",InputType.TYPE_CLASS_TEXT);
         password=field("密码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         otp=field("两步验证码（未开启可留空）",InputType.TYPE_CLASS_NUMBER);
+        password.setSaveEnabled(false);otp.setSaveEnabled(false);
         android.content.SharedPreferences prefs=getSharedPreferences("openlist_connection",MODE_PRIVATE);
         address.setText(prefs.getString("address",""));username.setText(prefs.getString("username",""));
         root.addView(address);root.addView(username);root.addView(password);root.addView(otp);
         root.addView(button("连接 OpenList",this::connect));root.addView(status);
-        root.addView(label("建议 HTTPS。密码和登录令牌仅保留在本次连接中，退出后须重新登录。",13));
+        root.addView(label("建议 HTTPS。密码不保存；登录令牌仅保留在本次应用进程内，断开连接或进程结束后须重新登录。",13));
     }
     private void connect(){
         if(busy)return;
@@ -70,7 +154,11 @@ public class OpenListActivity extends Activity {
                 client=candidate;
                 task("正在连接…",()->{
                     final String authenticated=candidate.login(user,pwd,code);
+                    final Remembered newSession=new Remembered(candidate.sessionCopy(),authenticated);
                     uiResult(()->{
+                        Remembered previous=remembered;
+                        remembered=newSession;activeSession=newSession;
+                        if(previous!=null)previous.snapshot.logout();
                         account=authenticated;
                         getSharedPreferences("openlist_connection",MODE_PRIVATE).edit().putString("address",candidate.address()).putString("username",user).apply();
                         password.setText("");otp.setText("");path="/";page=1;selected.clear();lastUploaded.clear();showBrowser();load(false);
@@ -84,35 +172,38 @@ public class OpenListActivity extends Activity {
     private void showBrowser(){
         screen();
         root.addView(label(account+" · "+client.address(),14));
+        addPendingPanel();
         pathLabel=label(path,17);root.addView(pathLabel);
         controls=horizontal();up=button("上一级",()->{path=OpenListClient.parent(path);page=1;selected.clear();load(false);});
         refresh=button("刷新",()->load(true));mkdir=button("新建文件夹",this::newFolder);weighted(controls,up);weighted(controls,refresh);weighted(controls,mkdir);root.addView(controls);
-        LinearLayout actions=horizontal();upload=button("上传文件",this::pick);share=button("创建分享",this::shareSelected);weighted(actions,upload);weighted(actions,share);root.addView(actions);
+        LinearLayout actions=horizontal();upload=button("上传文件",()->{if(pending.isEmpty())pick();else confirmUpload(new ArrayList<>(pending),true);});share=button("创建分享",this::shareSelected);weighted(actions,upload);weighted(actions,share);root.addView(actions);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setVisibility(View.GONE);root.addView(progress);
-        LinearLayout footer=horizontal();cancel=button("取消操作",()->{cancelled=true;if(client!=null)client.cancel();status.setText("正在取消…");});logout=button("断开连接",()->{if(!busy){client.logout();client=null;showLogin();}});weighted(footer,cancel);weighted(footer,logout);root.addView(footer);
+        LinearLayout footer=horizontal();cancel=button("取消操作",()->{cancelled=true;if(client!=null)client.cancel();status.setText("正在取消…");});logout=button("断开连接",()->{if(!busy){clearSession();showLogin();}});weighted(footer,cancel);weighted(footer,logout);root.addView(footer);
         root.addView(status);
         ScrollView scroll=new ScrollView(this);rows=vertical();scroll.addView(rows);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
         LinearLayout pages=horizontal();previous=button("上一页",()->{if(page>1){page--;load(false);}});next=button("下一页",()->{if(hasMore){page++;load(false);}});weighted(pages,previous);weighted(pages,next);root.addView(pages);
-        status.setText("点目录进入；勾选文件或文件夹后创建分享。");updateControls();
+        status.setText(pending.isEmpty()?"点目录进入；勾选文件或文件夹后创建分享。":"点目录进入；选择目标目录并确认上传。");updateControls();
     }
     private void updateControls(){
+        updatePendingPanel();
         if(upload==null||rows==null)return;
-        upload.setEnabled(!busy);refresh.setEnabled(!busy);up.setEnabled(!busy&&!path.equals("/"));
-        mkdir.setEnabled(!busy);share.setEnabled(!busy&&!selected.isEmpty());next.setEnabled(!busy&&hasMore);previous.setEnabled(!busy&&page>1);cancel.setEnabled(busy);logout.setEnabled(!busy);
+        upload.setText(pending.isEmpty()?"上传文件":"上传到此目录 ("+pending.size()+")");
+        upload.setEnabled(!busy&&directoryReady);refresh.setEnabled(!busy);up.setEnabled(!busy&&!path.equals("/"));
+        mkdir.setEnabled(!busy&&directoryReady);share.setEnabled(!busy&&!selected.isEmpty());next.setEnabled(!busy&&hasMore);previous.setEnabled(!busy&&page>1);cancel.setEnabled(busy);logout.setEnabled(!busy);
         share.setText(selected.isEmpty()?"创建分享":"创建分享 ("+selected.size()+")");
         for(int i=0;i<rows.getChildCount();i++){View row=rows.getChildAt(i);row.setEnabled(!busy);if(row instanceof LinearLayout)for(int j=0;j<((LinearLayout)row).getChildCount();j++)((LinearLayout)row).getChildAt(j).setEnabled(!busy);}
     }
     private void load(boolean refreshCache){
         if(busy||client==null)return;
         final String here=path;final int p=page;
-        rows.removeAllViews(); pathLabel.setText(here+" · 第 "+p+" 页");
+        directoryReady=false;hasMore=false;rows.removeAllViews(); pathLabel.setText(here+" · 第 "+p+" 页");
         task("正在读取目录…",()->{
             JSONArray fetched;
             try{fetched=client.list(here,p,PAGE_SIZE,refreshCache);}catch(IOException e){if(!refreshCache||!e.getMessage().contains("403"))throw e;fetched=client.list(here,p,PAGE_SIZE,false);}
             final JSONArray entries=fetched;
             ui(()->{
                 if(!here.equals(path)||p!=page)return;
-                pathLabel.setText(here+" · 第 "+p+" 页");rows.removeAllViews();hasMore=entries.length()>=PAGE_SIZE;
+                pathLabel.setText(here+" · 第 "+p+" 页");rows.removeAllViews();hasMore=entries.length()>=PAGE_SIZE;directoryReady=true;
                 if(entries.length()==0)rows.addView(label("当前目录为空。",16));
                 for(int i=0;i<entries.length();i++){
                     JSONObject item=entries.optJSONObject(i);if(item==null)continue;
@@ -123,7 +214,7 @@ public class OpenListActivity extends Activity {
                         Button itemButton=button((isDir?"📁  ":"📄  ")+name,()->{if(busy)return;if(isDir){path=full;page=1;selected.clear();load(false);}else check.setChecked(!check.isChecked());});itemButton.setGravity(android.view.Gravity.START|android.view.Gravity.CENTER_VERTICAL);weighted(row,itemButton);rows.addView(row);
                     }catch(Exception e){rows.addView(label("无法读取文件名",13));}
                 }
-                status.setText("已读取 "+entries.length()+" 项。勾选后可分享。");updateControls();
+                status.setText("已读取 "+entries.length()+" 项。"+(pending.isEmpty()?"勾选后可分享。":"可以选择其他文件夹，或上传到当前目录。"));updateControls();
             });
         });
     }
@@ -137,40 +228,101 @@ public class OpenListActivity extends Activity {
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,PICK);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
-        super.onActivityResult(req,result,data);if(req!=PICK||result!=RESULT_OK||data==null||client==null)return;
-        ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null){ClipData c=data.getClipData();for(int i=0;i<c.getItemCount();i++)uris.add(c.getItemAt(i).getUri());}else if(data.getData()!=null)uris.add(data.getData());
+        super.onActivityResult(req,result,data);
+        if(req!=PICK||result!=RESULT_OK||data==null||client==null)return;
+        LinkedHashSet<Uri> uris=new LinkedHashSet<>();
+        if(data.getClipData()!=null){
+            ClipData c=data.getClipData();
+            for(int i=0;i<c.getItemCount();i++)if(OpenListShareInput.contentUri(c.getItemAt(i).getUri()))uris.add(c.getItemAt(i).getUri());
+        }else if(OpenListShareInput.contentUri(data.getData()))uris.add(data.getData());
         if(uris.isEmpty())return;
-        new AlertDialog.Builder(this).setTitle("确认上传").setMessage("上传 "+uris.size()+" 个文件至 "+path+"。同名文件不会被覆盖。").setNegativeButton("取消",null).setPositiveButton("上传",(d,w)->uploadFiles(uris)).show();
+        confirmUpload(new ArrayList<>(uris),false);
     }
-    private void uploadFiles(List<Uri> uris){
-        final String dest=path;lastUploaded.clear();
+    /** Both document-picker and incoming share paths use the same explicit destination confirmation. */
+    private void confirmUpload(List<Uri> uris,boolean fromShare){
+        if(busy||client==null||!directoryReady||uris.isEmpty())return;
+        final String dest=path;final OpenListClient destination=client;
+        new AlertDialog.Builder(this).setTitle("确认上传")
+            .setMessage("将 "+uris.size()+" 个文件上传到：\n服务器："+destination.address()+"\n账号："+account+"\n目标目录："+dest+"\n\n同名文件不会被覆盖。")
+            .setNegativeButton("取消",null).setPositiveButton("上传",(d,w)->{
+                if(!busy&&directoryReady&&client==destination&&path.equals(dest))
+                    uploadFiles(new ArrayList<>(uris),fromShare);
+            }).show();
+    }
+    static final class FileInfo {
+        final String name;final long size;
+        FileInfo(String name,long size){this.name=name;this.size=size;}
+    }
+    private FileInfo fileInfo(Uri uri)throws IOException {
+        String name=null;long size=-1;
+        try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
+            if(cursor!=null&&cursor.moveToFirst()){
+                int displayName=cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int length=cursor.getColumnIndex(OpenableColumns.SIZE);
+                if(displayName>=0&&!cursor.isNull(displayName))name=cursor.getString(displayName);
+                if(length>=0&&!cursor.isNull(length))size=cursor.getLong(length);
+            }
+        }catch(SecurityException e){throw new IOException("没有读取权限，请重新分享此文件。");}
+        catch(Exception e){throw new IOException("无法读取文件信息，请重新选择。");}
+        // Avoid sending provider-internal URI paths as filenames.
+        if(name==null||name.isEmpty())throw new IOException("文件提供方未返回名称，请先保存到文件管理器后重试。");
+        OpenListClient.child("/",name); // Reject invalid path components.
+        return new FileInfo(name,size);
+    }
+    private void uploadFiles(List<Uri> uris,boolean fromShare){
+        final String dest=path;final OpenListClient target=client;lastUploaded.clear();
         task("正在上传…",()->{
             List<String> uploaded=new ArrayList<>(),errors=new ArrayList<>();
+            boolean authExpired=false;
             for(Uri uri:uris){
                 if(cancelled)break;
-                String filename="未知文件";
+                String filename="未读取的文件";
                 try{
-                    long size=-1;
-                    try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
-                        if(cursor!=null&&cursor.moveToFirst()){filename=cursor.getString(0);if(!cursor.isNull(1))size=cursor.getLong(1);}
-                    }
-                    String remote=OpenListClient.child(dest,filename);String n=filename;final long[] last={0};
-                    try(InputStream stream=getContentResolver().openInputStream(uri)){
+                    if(fromShare&&!OpenListShareInput.hasGrant(this,uri))
+                        throw new IOException("分享读取权限已失效，请重新分享。");
+                    FileInfo info=fileInfo(uri);
+                    filename=info.name;long size=info.size;String remote=OpenListClient.child(dest,filename);
+                    String n=filename;final long[] last={0};
+                    InputStream opened;
+                    try{opened=getContentResolver().openInputStream(uri);}
+                    catch(Exception e){throw new IOException("无法读取文件，请重新选择或分享。");}
+                    try(InputStream stream=opened){
                         if(stream==null)throw new IOException("无法读取文件");
-                        client.upload(remote,stream,size,(sent,total)->{
+                        target.upload(remote,stream,size,(sent,total)->{
                             if(cancelled)throw new CancellationException();
-                            long now=android.os.SystemClock.elapsedRealtime();if(now-last[0]>150||sent==total){last[0]=now;ui(()->{if(progress!=null){progress.setVisibility(View.VISIBLE);progress.setIndeterminate(total<0);if(total>0)progress.setProgress((int)(sent*100.0/total));}status.setText("上传 "+n+" · "+(sent/1024)+" KB"+(total>=0?" / "+(total/1024)+" KB":""));});}
+                            long now=android.os.SystemClock.elapsedRealtime();if(now-last[0]>150||sent==total){
+                                last[0]=now;ui(()->{if(progress!=null){progress.setVisibility(View.VISIBLE);progress.setIndeterminate(total<0);if(total>0)progress.setProgress((int)(sent*100.0/total));}status.setText("上传 "+n+" · "+(sent/1024)+" KB"+(total>=0?" / "+(total/1024)+" KB":""));});
+                            }
                         });
                     }
                     uploaded.add(remote);
-                }catch(Exception e){errors.add(filename+": "+(e.getMessage()==null?"传输中断":e.getMessage()));}
+                    if(fromShare)ui(()->{pending.remove(uri);updateControls();});
+                }catch(Exception e){
+                    // Do not display provider-internal URI strings or stack traces.
+                    String msg=e instanceof SecurityException?"无读取权限，请重新分享。":
+                        e instanceof FileNotFoundException?"文件已不可读取，请重新分享。":
+                        (e.getMessage()==null?"传输中断":e.getMessage());
+                    if(msg.contains("content://"))msg="无法读取本地文件，请重新分享。";
+                    errors.add(filename+": "+msg);
+                    if(isAuthExpired(e)){authExpired=true;break;}
+                }
             }
+            final boolean relogin=authExpired;
             uiResult(()->{
                 lastUploaded.addAll(uploaded);selected.clear();selected.addAll(uploaded);
                 String message="成功 "+uploaded.size()+" / "+uris.size()+" 项"+(cancelled?"（已取消）":"");
                 if(!errors.isEmpty())message+="\n"+android.text.TextUtils.join("\n",errors);
-                AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("上传结果").setMessage(message).setNegativeButton("完成",(d,w)->load(false));
-                if(!uploaded.isEmpty())dialog.setPositiveButton("分享已上传文件",(d,w)->shareDialog(new ArrayList<>(uploaded)));
+                if(fromShare&&!pending.isEmpty())message+="\n剩余 "+pending.size()+" 项保留，可重试或取消。";
+                if(pending.isEmpty())pendingRejected=0;
+                if(relogin)message+="\n登录已失效，请重新登录后继续。";
+                AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("上传结果").setMessage(message);
+                if(relogin){
+                    dialog.setPositiveButton("重新登录",(d,w)->{clearSession();showLogin();});
+                    dialog.setOnCancelListener(d->{clearSession();showLogin();});
+                }else{
+                    dialog.setNegativeButton("完成",(d,w)->load(false));
+                    if(!uploaded.isEmpty())dialog.setPositiveButton("分享已上传文件",(d,w)->shareDialog(new ArrayList<>(uploaded)));
+                }
                 dialog.show();updateControls();
             });
         });
@@ -198,11 +350,22 @@ public class OpenListActivity extends Activity {
     private interface Work{void run()throws Exception;}
     private void ui(Runnable r){runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())r.run();});}
     private void uiResult(Runnable r){ui(()->{busy=false;if(progress!=null)progress.setVisibility(View.GONE);updateControls();r.run();});}
+    private static boolean isAuthExpired(Exception e){
+        String msg=e.getMessage();return msg!=null&&(msg.startsWith("OpenList 401:")||msg.startsWith("HTTP 401"));
+    }
     private void task(String message,Work work){
-        if(busy)return;busy=true;cancelled=false;final long serial=++taskCounter;status.setText(message);updateControls();
+        if(busy)return;
+        if(activeSession!=null&&activeSession!=remembered){
+            clearSession();showLogin();status.setText("连接已断开，请重新登录。");return;
+        }
+        busy=true;cancelled=false;final long serial=++taskCounter;status.setText(message);updateControls();
         workers.execute(()->{
             // Each success callback is posted after this completion so follow-up directory refresh can start.
-            try{work.run();}catch(Exception e){ui(()->status.setText(cancelled?"已取消":(e.getMessage()==null?"操作失败":e.getMessage())));}
+            try{work.run();}catch(Exception e){ui(()->{
+                if(activeSession!=null&&isAuthExpired(e)){
+                    clearSession();showLogin();status.setText("登录已过期，请重新登录；待上传文件仍保留。");
+                }else status.setText(cancelled?"已取消":(e.getMessage()==null?"操作失败":e.getMessage()));
+            });}
             finally{ui(()->{if(taskCounter==serial){busy=false;if(progress!=null)progress.setVisibility(View.GONE);updateControls();}});}
         });
     }

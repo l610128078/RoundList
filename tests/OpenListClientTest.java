@@ -65,7 +65,15 @@ public class OpenListClientTest {
       check(c.createShare(List.of(remote),"testpass",7,4).equals(base+"/@s/abc123"),"share URL no auth token");
       check(shares.get()==1,"one share created");
       try{OpenListClient.child("/","../oops");throw new AssertionError("unsafe path");}catch(IOException expected){}
+      java.lang.reflect.Method copyMethod=OpenListClient.class.getDeclaredMethod("sessionCopy");
+      copyMethod.setAccessible(true);
+      OpenListClient copy=(OpenListClient)copyMethod.invoke(c);
+      check(copy!=c&&copy.address().equals(base)&&copy.loggedIn(),"independent memory-only session");
+      copy.cancel();check(copy.list("/",1,100,false).length()==1,"copy cancel/request independence");
       c.logout();check(!c.loggedIn(),"logout clears token");
+      check(copy.loggedIn(),"activity snapshot has independent request state");
+      copy.logout();check(!copy.loggedIn(),"copy logout clears token");
+      try{OpenListClient.child("/","..\\secret");throw new AssertionError("unsafe alternate separator");}catch(IOException expected){}
       System.out.println("PASS: login, list, mkdir, UTF-8 streaming upload with no overwrite, scoped sharing, expiry, password, access limits, share URL, logout");
     }finally{server.stop(0);}
   }

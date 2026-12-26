@@ -28,7 +28,7 @@ public final class OpenListClient {
     public String address(){return base;}
     public boolean secure(){return base.toLowerCase(Locale.ROOT).startsWith("https://");}
     public static String child(String parent,String name) throws IOException {
-        if (name==null || name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.indexOf(0)>=0)
+        if (name==null || name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\") || name.indexOf(0)>=0)
             throw new IOException("无效的文件名");
         return (parent.equals("/") ? "" : parent)+"/"+name;
     }
@@ -55,6 +55,7 @@ public final class OpenListClient {
         try{json=new JSONObject(new String(b.toByteArray(),StandardCharsets.UTF_8));}
         catch(Exception e){throw new IOException("OpenList 未返回有效 JSON，HTTP "+status);}
         int code=json.optInt("code",status);
+        if(status==401||code==401)throw new IOException("OpenList 401: "+json.optString("message","登录已失效"));
         if(status<200||status>=300||code!=200) throw new IOException("OpenList "+code+": "+json.optString("message","请求失败"));
         return json;
     }
@@ -78,6 +79,13 @@ public final class OpenListClient {
             home=me.optString("base_path","/");if(!home.startsWith("/"))throw new IOException("无效的用户根目录");
             return me.optString("username",username);
         }catch(Exception e){token="";throw e;}
+    }
+    /** New activity has its own request/cancel state. Credentials are never serialized. */
+    OpenListClient sessionCopy() throws Exception {
+        if(!loggedIn()) throw new IOException("请先登录 OpenList");
+        OpenListClient copy=new OpenListClient(base);
+        copy.token=token;copy.home=home;
+        return copy;
     }
     public boolean loggedIn(){ return !token.isEmpty(); }
     public void logout(){token="";home="/";}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="openlist_upload_target" translatable="false">上传到 OpenList</string>
+</resources>

@@ -42,7 +42,19 @@
             android:enabled="true"
             android:exported="true" />
 
-        <activity android:name=".openlist.OpenListActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name=".openlist.OpenListActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- A separate Android share target; the original rclone SharingActivity stays unchanged. -->
+        <activity-alias android:name=".openlist.OpenListUpload" android:targetActivity=".openlist.OpenListActivity"
+            android:exported="true" android:label="@string/openlist_upload_target">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".Activities.OnboardingActivity" />
         <activity
             android:name=".Activities.MainActivity"

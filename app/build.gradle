@@ -3,12 +3,7 @@ apply plugin: 'kotlin-android'
 apply plugin: 'kotlinx-serialization'
 
 android {
-    signingConfigs {
-        release {
-            keyAlias 'fdroid'
-            storeFile file('.config/android/roundsync.keystore')
-        }
-    }
+    // Release APKs are unsigned here; sign with the maintainer's private key outside the tree.
     if (!project.hasProperty('usePrebuiltRclone')) ndkVersion project.properties['de.felixnuesse.extract.ndkVersion']
     buildToolsVersion "35.0.0"
     defaultConfig {
@@ -18,8 +13,8 @@ android {
         minSdkVersion 23
         compileSdk 35
         targetSdkVersion 34
-        versionCode 410 // last digit is reserved for ABI, only ever end on 0!
-        versionName '2.5.6-openlist.1'
+        versionCode 420 // last digit is reserved for ABI, only ever end on 0!
+        versionName '2.5.6-openlist.2'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
         buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + applicationId + ".vcp\"";
@@ -51,7 +46,6 @@ android {
                     appIcon: "@drawable/roundlist_logo",
                     appIconRound: "@drawable/roundlist_logo"
             ]
-            signingConfig signingConfigs.release
         }
     }
 

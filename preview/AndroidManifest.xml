@@ -1,8 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.roundlist.openlist.preview" android:versionCode="1" android:versionName="1.0-preview">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.roundlist.openlist.preview" android:versionCode="2" android:versionName="1.1-preview">
  <uses-permission android:name="android.permission.INTERNET"/>
  <application android:label="RoundList OpenList 测试" android:icon="@drawable/roundlist_logo" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <activity android:name="ca.pkay.rcloneexplorer.openlist.OpenListActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
+  <activity-alias android:name=".OpenListUpload" android:targetActivity="ca.pkay.rcloneexplorer.openlist.OpenListActivity" android:exported="true" android:label="上传到 OpenList">
+    <intent-filter>
+      <action android:name="android.intent.action.SEND"/>
+      <action android:name="android.intent.action.SEND_MULTIPLE"/>
+      <category android:name="android.intent.category.DEFAULT"/>
+      <data android:mimeType="*/*"/>
+    </intent-filter>
+  </activity-alias>
  </application>
 </manifest>
