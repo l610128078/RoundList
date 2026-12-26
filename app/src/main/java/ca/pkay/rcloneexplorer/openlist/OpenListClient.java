@@ -16,6 +16,15 @@ public final class OpenListClient {
     private String home = "/";
     private volatile HttpURLConnection running;
     public interface Progress { void update(long sent, long total); }
+    // Only a server's explicit file-exists response is a collision. In particular,
+    // an arbitrary 403 is not an invitation to retry or overwrite.
+    static final class FileExistsException extends IOException {
+        FileExistsException(){super("目标文件已存在");}
+    }
+    static boolean isFileExists(int code,String message){
+        String m=message.trim().toLowerCase(Locale.ROOT);
+        return (code==403||code==409)&&(m.equals("file exists")||m.equals("file already exists"));
+    }
     public OpenListClient(String address) throws Exception {
         URI u = new URI(address.trim());
         if (!("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme()))
@@ -56,7 +65,11 @@ public final class OpenListClient {
         catch(Exception e){throw new IOException("OpenList 未返回有效 JSON，HTTP "+status);}
         int code=json.optInt("code",status);
         if(status==401||code==401)throw new IOException("OpenList 401: "+json.optString("message","登录已失效"));
-        if(status<200||status>=300||code!=200) throw new IOException("OpenList "+code+": "+json.optString("message","请求失败"));
+        if(status<200||status>=300||code!=200) {
+            String message=json.optString("message","请求失败");
+            if(isFileExists(code,message))throw new FileExistsException();
+            throw new IOException("OpenList "+code+": "+message);
+        }
         return json;
     }
     private JSONObject request(String method,String route,JSONObject payload) throws Exception {
@@ -97,11 +110,14 @@ public final class OpenListClient {
         request("POST","/api/fs/mkdir",new JSONObject().put("path",path));
     }
     public void upload(String path,InputStream in,long length,Progress progress)throws Exception{
+        upload(path,in,length,progress,false);
+    }
+    void upload(String path,InputStream in,long length,Progress progress,boolean overwrite)throws Exception{
         HttpURLConnection c=open("PUT","/api/fs/put");
         try{
             c.setDoOutput(true);c.setRequestProperty("Content-Type","application/octet-stream");
             c.setRequestProperty("File-Path",encodePath(path));
-            c.setRequestProperty("As-Task","false");c.setRequestProperty("Overwrite","false");
+            c.setRequestProperty("As-Task","false");c.setRequestProperty("Overwrite",Boolean.toString(overwrite));
             if(length>=0)c.setFixedLengthStreamingMode(length);else c.setChunkedStreamingMode(65536);
             try(OutputStream out=c.getOutputStream()){
                 byte[] buf=new byte[65536];int n;long sent=0;while((n=in.read(buf))!=-1){

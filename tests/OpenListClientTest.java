@@ -61,7 +61,7 @@ public class OpenListClientTest {
       String remote=OpenListClient.child("/","中文 文件.txt");
       c.mkdir("/folder");
       c.upload(remote,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,(done,total)->check(done<=total,"upload progress"));
-      try{c.upload(remote,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,null);throw new AssertionError("must not overwrite");}catch(IOException e){check(e.getMessage().contains("403"),"error surfaced");}
+      try{c.upload(remote,new ByteArrayInputStream(new byte[]{1,2,3,4}),4,null);throw new AssertionError("must not overwrite");}catch(IOException e){check(e.getMessage().equals("目标文件已存在"),"collision localized");}
       check(c.createShare(List.of(remote),"testpass",7,4).equals(base+"/@s/abc123"),"share URL no auth token");
       check(shares.get()==1,"one share created");
       try{OpenListClient.child("/","../oops");throw new AssertionError("unsafe path");}catch(IOException expected){}
